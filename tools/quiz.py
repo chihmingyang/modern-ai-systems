@@ -24,7 +24,7 @@ app.js 讀它，在每一節後面放小測、在範圍最後一章後面放整�
   python3 -I tools/quiz.py expertcheck docs/l06.html r1.json [r2.json …]   # 彙整懂行審題：列出 BLOCK 與存疑的題、沒審到的題
   python3 -I tools/quiz.py motivepack docs/l06.html [k3a k4 i2 …] > motivepack.md   # 動機審題的審題包：題幹、選項、哪個是正解，沒有解說、沒有文章；審題者扮沒學過這個方法的讀者
   python3 -I tools/quiz.py motivecheck docs/l06.html r1.json [r2.json …]   # 彙整動機審題：列出 BLOCK 和有 NIT 的題、沒審到的題
-  python3 -I tools/quiz.py guesspack docs/l06.html [k3a k4 i2 …] > guesspack.md   # 猜題審題的審題包：只有選圖題，題幹、圖的資料、哪個是正解；配 quiz_figs.py --pics 的截圖一起看
+  python3 -I tools/quiz.py guesspack docs/l06.html [k3a k4 i2 …] > guesspack.md   # 猜題審題的審題包：選圖題（題幹、圖的資料、正解；配 quiz_figs.py --pics 的截圖）和文字題（題幹、選項、正解）各一段
   python3 -I tools/quiz.py guesscheck docs/l06.html r1.json [r2.json …]   # 彙整猜題審題：列出 BLOCK 和有 NIT 的題、沒審到的題
   python3 -I tools/quiz.py grade docs/l06.html answers.json [k1b k14b …] > judge.md
         # 對定位（程式判斷），並產出評分包給評分的 agent；後面列題號就只評那幾題（改了 key 之後重評）
@@ -65,6 +65,12 @@ WHY_CITE = re.compile(r"(?:文章|本文|本章|本堂|這一章|這一堂|正�
                       # 拿「文章講的是別的」當理由，也是一樣：讀者還是不知道這個選項輸在哪裡
                       r"|(?:文章|本文|本章|本堂|這一章|這一堂|正文)[^。；，]{0,10}(?:沒有(?:這|介紹|列|要你|訂)|講的不是|說的不是|的做法不是|的分界不是|分的不是|給的原因|說的欄位)"
                       r"|不是(?:本文|文章|正文)(?:給|說|寫|列|要|的)")
+# 選項的寫法露出答案（2027-01-02，QUIZ.md〈猜題審題〉）。全站 1,427 題文字題量過：問「…嗎？」的題 89% 的正解是否定的；
+# 只有一個選項帶保留語氣時它 52% 是正解，只有一個說滿時 22%（亂猜 33%）。長度、落單、重複題幹的詞都和亂猜差不多，不查。
+YESNO = re.compile(r"(?:嗎|[能會算該對行]不[能會算該對行]|可不可以)[^？。]{0,12}？\s*$")
+NEG = re.compile(r"^(?:[^：，。；]{0,2})(?:不|沒|未必)")
+HEDGE = re.compile(r"可能|多半|大多|通常|不一定|往往|未必")
+FULL = re.compile(r"一定(?!對|要)|完全|全部|全都|永遠|根本|所有|任何|絕對|都不用|都不必|只要")
 _NUMTOK = re.compile(r"[\d.,]*\d\s*(?:%|％)?")
 
 
@@ -514,6 +520,31 @@ def check(path):
             if any(not c.get("ok") and WHY_TOLD.search(c.get("why", "")) for c in u.get("choices") or [])]
     if told:
         print(f"warn 錯選項的解說寫「本文說」 {len(told)} 題：{' '.join(told)}（直接講它錯在哪一半）")
+    # 選項的寫法露出答案：只提示，要不要改由猜題審題逐題判斷。翻轉題的條件在題幹，不看。
+    only_no, only_yes, soft, full = [], [], [], []
+    for u in q["unit"] + q.get("chapter_exam", []):
+        if not is_text(u):
+            continue
+        ts, k = [c.get("t", "") for c in u["choices"]], [bool(c.get("ok")) for c in u["choices"]].index(True)
+        if YESNO.search(u.get("q", "")):
+            v = [bool(NEG.match(t)) for t in ts]
+            if v[k] and sum(v) == 1:
+                only_no.append(u["id"])
+            elif not v[k] and sum(v) == len(v) - 1:
+                only_yes.append(u["id"])
+        h_ = [bool(HEDGE.search(t)) for t in ts]
+        if h_[k] and sum(h_) == 1:
+            soft.append(u["id"])
+        f_ = [bool(FULL.search(t)) for t in ts]
+        if not f_[k] and sum(f_) == len(f_) - 1:
+            full.append(u["id"])
+    if len(only_no) >= 3 and len(only_no) > 2 * len(only_yes):
+        print(f"warn 問「…嗎？」的題，只有正解說「不」 {len(only_no)} 題、只有正解說「可以」 {len(only_yes)} 題：{' '.join(only_no)}"
+              "（選「不」就會對。有幾題換成不是是非題的問法，或讓一個錯的選項也說「不」、輸在理由；QUIZ.md〈猜題審題〉）")
+    if soft:
+        print(f"warn 只有正解帶保留語氣（可能、多半、通常…） {len(soft)} 題：{' '.join(soft)}（錯的選項也用同樣的語氣，或正解拿掉）")
+    if full:
+        print(f"warn 錯的選項都說滿、正解沒有（一定、全部、只要…） {len(full)} 題：{' '.join(full)}（錯的選項不要靠說滿來錯）")
     # 觀念涵蓋（coverage）：每一節的 points 是 spec，每題的 covers 標它測哪個觀念。
     # 有 points 的節，每個觀念都要有一題 unit 測到（選擇或應用），covers 只能指向自己這一節的觀念。
     # evidence（2026-11-11）：量測的精確值、benchmark 怎麼設計、出處與證據力。讀者不必記，所以不強制出題；
@@ -793,27 +824,39 @@ def is_pics(u):
     return bool(u.get("choices")) and all(c.get("fig") for c in u["choices"])
 
 
+def is_text(u):
+    """猜題審題要看的文字題：選項和題幹都沒有圖，也不是翻轉題（條件都在題幹，另有翻轉審題）。"""
+    return bool(u.get("choices")) and not u.get("flip") and not u.get("fig") and not any(c.get("fig") for c in u["choices"])
+
+
 def guesspack(path, only=()):
     """猜題審題的審題包（2026-12-30，QUIZ.md〈猜題審題〉）：選圖題的題幹、每張圖的資料、哪個是正解。
     遮圖作答不做選圖題（沒有圖就沒有選項），所以「只記得一句大意就選得到」的選圖題沒有人查（L9 k3a）。
-    不印圖的名稱：讀者答完才看得到。"""
+    不印圖的名稱：讀者答完才看得到。
+    2027-01-02 起也印文字題（題幹、選項、哪個是正解）：閉卷把「從題幹推得出來」和「錯的選項太假」歸成同一類放行。
+    兩種題的審題規則不同，同一包裡分成兩段；一次只給審題者一種。"""
     src, q = load(path)
     title = {s_["id"]: s_["title"] for s_ in q["sections"]}
-    items = [u for u in choice_items(q, only) if is_pics(u)]
-    print(f"# 猜題審題的審題包：{Path(path).name}　{len(items)} 題選圖題")
-    print("\n審題規則在主線給你的 prompt 裡。每題前面的〔〕是它所在那一節的標題。字母和截圖一樣。\n")
-    for u in items:
-        ks = u["ks"] if isinstance(u["ks"], str) else None
-        print(f"- {u['id']} {f'〔{title.get(ks, str())}〕' if ks else '〔章考試〕'}：{ask(u)}")
-        for i, c in enumerate(shown(u)):
-            print(f"    {LETTERS[i]}. {fig_text(c['fig'])}" + ("　←正解" if c.get("ok") else ""))
+    items = choice_items(q, only)
+    for kind, prompt, us in (("選圖題", "guess-review-prompt.md", [u for u in items if is_pics(u)]),
+                             ("文字題", "guess-text-prompt.md", [u for u in items if is_text(u)])):
+        if not us:
+            continue
+        print(f"# 猜題審題的審題包：{Path(path).name}　{len(us)} 題{kind}（規則：{prompt}）")
+        print("\n每題前面的〔〕是它所在那一節的標題。" + ("字母和截圖一樣。" if kind == "選圖題" else "沒有文章、沒有解說。") + "\n")
+        for u in us:
+            ks = u["ks"] if isinstance(u["ks"], str) else None
+            print(f"- {u['id']} {f'〔{title.get(ks, str())}〕' if ks else '〔章考試〕'}：{ask(u)}")
+            for i, c in enumerate(shown(u)):
+                print(f"    {LETTERS[i]}. {fig_text(c['fig']) if kind == '選圖題' else c['t']}" + ("　←正解" if c.get("ok") else ""))
+        print()
     return 0
 
 
 def motivecheck(path, reviews, gate="motive"):
     """彙整動機審題（gate="guess" 是猜題審題，格式一樣）。同一題在好幾份結果裡都有時全部列出；NIT 也列，因為每一條都要有下落（QUIZ.md〈不擋的意見要有下落〉）。"""
     src, q = load(path)
-    have = {u["id"]: u for u in motive_items(q) if gate != "guess" or is_pics(u)}
+    have = {u["id"]: u for u in motive_items(q) if gate != "guess" or is_pics(u) or is_text(u)}
     seen = {}
     for r in reviews:
         d = json.loads(Path(r).read_text(encoding="utf-8"))

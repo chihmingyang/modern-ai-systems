@@ -9,13 +9,14 @@
   改過      有紀錄，但那一關要看的文字之後動了
   還沒做    懂行審題是 2026-12-29 才有的，紀錄開始之前的題都沒做過；文字沒動的不算「改過」，另外數。
             動機審題是 2026-12-30 才有的，算法一樣：審過之後文字沒動的舊題是「還沒做」，改過的題和新題要過
+            猜題審題 2027-01-02 起也看文字題，算法也一樣
 
 一題的文字分三段，各算一個 hash：題幹與錯的選項（含圖）、正解、解說（每個錯選項的 why 與 key）。
 哪一段動了，決定要重跑哪幾關（QUIZ.md〈改過的題要重跑哪幾關〉）：
 
   動了什麼            要重跑
-  正解（或新題）      開卷、閉卷、可讀性、懂行審題、動機審題
-  題幹或錯的選項      可讀性、懂行審題、動機審題（翻轉題加翻轉審題，圖表題加看圖，選圖題再加猜題審題）
+  正解（或新題）      開卷、閉卷、可讀性、懂行審題、動機審題、猜題審題
+  題幹或錯的選項      可讀性、懂行審題、動機審題、猜題審題（翻轉題換成翻轉審題；圖表題加看圖，文字選項的圖表題不用猜題審題）
   只有解說            懂行審題
 
 問答題（應用題、整合題）沒有選項：題幹或要點動了，重跑開卷、可讀性、動機審題。
@@ -26,7 +27,7 @@
 用法：
   python3 -I tools/quiz_log.py status [l07 …]             # 一堂一行：改過待審幾題、懂行審題還沒做幾題；不寫堂名就是全站
   python3 -I tools/quiz_log.py status l07 --note          # 有待審的題才印一行（verify.sh 用）
-  python3 -I tools/quiz_log.py todo l07 [k21 i5 k3a …]    # 逐題列出要重跑哪幾關；加 --backlog 連「懂行審題還沒做」的也列
+  python3 -I tools/quiz_log.py todo l07 [k21 i5 k3a …]    # 逐題列出要重跑哪幾關；加 --backlog 連後加的關卡「還沒做」的也列
   python3 -I tools/quiz_log.py mark l07 expert k21a k22   # 這幾題（題號、節或章）過了這一關：記今天和現在的文字
   python3 -I tools/quiz_log.py mark l07 open --pending    # 這一堂所有「這一關待跑」的題都過了
   python3 -I tools/quiz_log.py mark l07 motive k17c k9p --reviews notes/quiz/l07/motive-r1.json
@@ -36,7 +37,7 @@
   python3 -I tools/quiz_log.py reset l07 k21a             # 題幹改到答案可能不同：刪掉這一題的紀錄，當成新題
   python3 -I tools/quiz_log.py init                       # 只跑一次：把現在每一題記成 base（紀錄開始時的版本）
 
-關卡：open 開卷、closed 閉卷、read 題目的可讀性、flip 翻轉審題、fig 看圖與遮圖、expert 懂行審題、motive 動機審題、guess 猜題審題（只有選圖題，2026-12-30）。
+關卡：open 開卷、closed 閉卷、read 題目的可讀性、flip 翻轉審題、fig 看圖與遮圖、expert 懂行審題、motive 動機審題、guess 猜題審題（選圖題 2026-12-30；文字題 2027-01-02，翻轉題與有圖的文字題不用）。
 base 不是關卡：它只記「2026-12-29 紀錄開始時這一題長這樣」，那之前過了哪幾關看 QUIZ.md〈各堂題庫〉。
 只有 mark、nit、reset、init 會寫檔。
 """
@@ -114,6 +115,11 @@ def parts(u):
             "x": h([[c.get("why") for c in cs if not c.get("ok")], u.get("key")])}
 
 
+def is_text(u):
+    """猜題審題要看的文字題：題幹和選項都沒有圖，也不是翻轉題。和 quiz.py 的 is_text 同一個定義。"""
+    return bool(u.get("choices")) and not u.get("flip") and not u.get("fig") and not any(c.get("fig") for c in u["choices"])
+
+
 def gates_of(u):
     """這一題要過哪幾關。"""
     if not u.get("choices"):
@@ -125,8 +131,8 @@ def gates_of(u):
         g.append("closed")        # 章考試沒有閉卷這一關
     if u.get("fig") or any(c.get("fig") for c in u["choices"]):
         g.append("fig")
-    if all(c.get("fig") for c in u["choices"]):
-        g.append("guess")         # 選圖題：遮圖作答做不到，另外查好不好猜；上線時 102 題都審過，沒有紀錄就是待審
+    if all(c.get("fig") for c in u["choices"]) or is_text(u):
+        g.append("guess")         # 選圖題：上線時 102 題都審過，沒有紀錄就是待審。文字題 2027-01-02 才加：舊題算「還沒做」
     return [x for x in ORDER if x in g]
 
 
@@ -167,7 +173,7 @@ def state(page, u, rows):
         if r is None:
             if g == "expert" and recs["base"] and split(recs["base"]["hash"]) == cur:
                 backlog.append(g)                   # 紀錄開始之前的題，文字沒動：算舊帳，不算改過
-            elif g == "motive" and "read" not in todo:
+            elif (g == "motive" or g == "guess" and is_text(u)) and "read" not in todo:
                 backlog.append(g)                   # 可讀性審過之後題幹和選項沒動：舊帳。動過（read 待跑）就一起跑
             else:
                 todo.append(g)
@@ -216,6 +222,11 @@ def nit_open(page, gate, us, reviews):
         if v.get("doubt"):
             ns.append("存疑 " + js(v["doubt"]))
         ns += [js(n) for n in v.get("nit") or []]
+        if gate == "guess" and is_text(u):          # 放行要寫得出誰會選那兩個錯的；寫不出來，就是湊數的選項
+            w = v.get("wrong") if isinstance(v.get("wrong"), dict) else {}
+            n_ = sum(bool(isinstance(x, dict) and str(x.get("who") or "").strip()) for x in w.values())
+            if n_ < len(u["choices"]) - 1:
+                ns.append(f"錯的選項只有 {n_} 個寫得出「誰會選它」（wrong.who）")
         if not ns:
             continue
         k = kept.get((page, u["id"], gate))
@@ -239,22 +250,23 @@ def cmd_status(args):
     note = "--note" in args
     names = [a for a in args if not a.startswith("--")]
     rows = read_log()
-    tot = [0, 0, 0, 0]
+    tot = [0, 0, 0, 0, 0]
     for page in pages(names):
         q = load(page)
         us = [u for u, _, _ in items(q)]
         pend = [(u["id"], t) for u in us for t, b, n in [state(page, u, rows)] if t]
         back = sum(1 for u in us if "expert" in state(page, u, rows)[1])
         back2 = sum(1 for u in us if "motive" in state(page, u, rows)[1])
-        tot[0] += len(us); tot[1] += len(pend); tot[2] += back; tot[3] += back2
+        back3 = sum(1 for u in us if "guess" in state(page, u, rows)[1])
+        tot[0] += len(us); tot[1] += len(pend); tot[2] += back; tot[3] += back2; tot[4] += back3
         if note:
             if pend:
                 ids = " ".join(i for i, _ in pend[:12]) + (" …" if len(pend) > 12 else "")
                 print(f"note quiz_log {page}　改過或新題、還沒重審 {len(pend)} 題：{ids}　→ python3 -I tools/quiz_log.py todo {page}")
             continue
-        print(f"{page:9} {len(us):4} 題｜改過或新題待審 {len(pend):3}｜懂行審題還沒做 {back:4}｜動機審題還沒做 {back2:4}" + (f"　{' '.join(i for i, _ in pend[:8])}{' …' if len(pend) > 8 else ''}" if pend else ""))
+        print(f"{page:9} {len(us):4} 題｜改過或新題待審 {len(pend):3}｜懂行審題還沒做 {back:4}｜動機審題還沒做 {back2:4}｜猜題審題還沒做 {back3:4}" + (f"　{' '.join(i for i, _ in pend[:8])}{' …' if len(pend) > 8 else ''}" if pend else ""))
     if not note and len(names) != 1:
-        print(f"{'合計':7} {tot[0]:4} 題｜改過或新題待審 {tot[1]:3}｜懂行審題還沒做 {tot[2]:4}｜動機審題還沒做 {tot[3]:4}")
+        print(f"{'合計':7} {tot[0]:4} 題｜改過或新題待審 {tot[1]:3}｜懂行審題還沒做 {tot[2]:4}｜動機審題還沒做 {tot[3]:4}｜猜題審題還沒做 {tot[4]:4}")
     return 0
 
 
@@ -280,7 +292,7 @@ def cmd_todo(args):
         for g in todo:
             by_gate.setdefault(g, []).append(u["id"])
     if not n:
-        print(f"{page}：沒有待審的題" + ("" if backlog else "（懂行審題、動機審題的舊帳用 --backlog 列）"))
+        print(f"{page}：沒有待審的題" + ("" if backlog else "（懂行、動機、猜題審題的舊帳用 --backlog 列）"))
         return 0
     print()
     cmds = {"open": "exam", "closed": "closed", "read": "readpack", "flip": "flippack", "expert": "expertpack", "motive": "motivepack", "guess": "guesspack"}
